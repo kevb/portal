@@ -58,6 +58,10 @@ it cannot start VMs.
    `~/.portal/engine/data.img`.
 2. **Bootable disk.** On first use, the image's filesystem is exported into
    an ext4 disk image, `~/.portal/oci/<image id>/`, once per image.
+   Before the idle engine stops, Portal checks Docker's image and platform
+   manifest IDs and every container's image ID, including stopped containers.
+   It drops cached disks with no remaining reference and clears interrupted
+   conversions. If the engine cannot list the manifests, Portal skips the sweep.
 3. **Create.** The container gets `~/.portal/containers/<id>/` with
    `config.json` (what it is, and its state) and `log`. On its first start
    it also gets `rootfs.img`: an APFS clone of the image's disk. A clone is
@@ -150,6 +154,25 @@ stop and start again without the rest of the stack.
 - **Bind mounts.** These are Mac folders shared into the VM with virtiofs.
   A single file is bound through the stack's or container's own folder.
 
+## What a start waits for
+
+On an M2, `docker run --rm busybox true` takes about 250 ms, of which:
+
+- About 100 ms is macOS starting the VM, and about 50 ms the time before
+  the guest kernel's clock runs. Portal has no say in either.
+- About 45 ms is the kernel and the agent. `scripts/mk-kernel.sh` patches
+  the reset of virtio devices, which slept 8 ms for each one.
+- The network costs next to nothing. A VM's MAC address is one of a small
+  set, so macOS has usually leased it an address already: the daemon finds
+  it in `/var/db/dhcpd_leases`, the VM uses it at once, and DHCP renews it
+  on the side. If DHCP then says otherwise, the VM takes the new address.
+  With no valid lease the VM waits for DHCP, some 150 ms, as it does with
+  `PORTAL_DHCP=wait`.
+
+An exit takes about 5 ms. The disk is frozen first, so that nothing left
+running can write to it as the VM goes; the kernel runs with expedited RCU,
+without which the freeze alone took 50 ms.
+
 ## The daemon's other jobs
 
 - **Warm pool.** For sandboxes (`portal create`), the daemon keeps booted
@@ -212,3 +235,17 @@ can run while Portal is in use: they never see or stop what is in
 `~/.portal`. A daemon outside the usual home takes its VMs' MAC
 addresses from a block of its own, so the two never clash on the Mac's
 NAT network.
+
+`scripts/bench-docker.py` times the same things Docker clients wait for, in
+that same home. Measure a change that touches starting, stopping or
+networking against the build before it:
+
+```
+cp target/release/portal /tmp/before              # before the change
+scripts/bench-docker.py --against /tmp/before     # after it: both, in alternation
+scripts/bench-docker.py --check bench/docker.json # or against the kept medians (an M2)
+```
+
+`--list` names the scenarios and `--only` picks some. A change to the guest
+or its kernel needs both builds' images as well; see `--help`.
+`scripts/bench-engines.sh` compares Portal with other engines.

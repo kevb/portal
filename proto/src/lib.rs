@@ -168,9 +168,7 @@ impl ExecRequest {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut c = Cursor(bytes);
         let argv = (0..c.u32()?).map(|_| c.string()).collect::<Option<Vec<_>>>()?;
-        let env = (0..c.u32()?)
-            .map(|_| Some((c.string()?, c.string()?)))
-            .collect::<Option<Vec<_>>>()?;
+        let env = (0..c.u32()?).map(|_| Some((c.string()?, c.string()?))).collect::<Option<Vec<_>>>()?;
         let cwd = Some(c.string()?).filter(|s| !s.is_empty());
         let user = Some(c.string()?).filter(|s| !s.is_empty());
         let (on, rows, cols) = (c.u32()?, c.u32()? as u16, c.u32()? as u16);
@@ -180,7 +178,16 @@ impl ExecRequest {
             0 => None,
             _ => Some(u64::from_le_bytes(*c.0.first_chunk::<8>()?)),
         };
-        (!argv.is_empty()).then_some(Self { argv, env, cwd, user, tty, caps, keep: flags & 2 != 0, no_new_privileges: flags & 4 != 0 })
+        (!argv.is_empty()).then_some(Self {
+            argv,
+            env,
+            cwd,
+            user,
+            tty,
+            caps,
+            keep: flags & 2 != 0,
+            no_new_privileges: flags & 4 != 0,
+        })
     }
 }
 
